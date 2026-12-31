@@ -36,6 +36,12 @@ class APLibDecompress extends Operation {
                 pattern: "^AP32\\x18\\x00\\x00\\x00",
                 flags: "",
                 args: [false]
+            },
+            {
+                // A raw stream of a packed PE file: "MZ", a byte and a zero byte
+                pattern: "^M8Z",
+                flags: "",
+                args: [false]
             }
         ];
     }

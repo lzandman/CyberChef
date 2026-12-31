@@ -2,9 +2,10 @@
  * aPLib Decompress tests
  *
  * The valid streams were packed by apultra (https://github.com/emmanuel-marty/apultra)
- * from text written for these tests, or assembled by hand where noted. Two samples were
- * packed by aPLib 1.1.1 itself. AP32 headers were built by a script. Every valid sample
- * also decompresses with aPLib 1.1.1 and with Binary Refinery.
+ * from text written for these tests and from a DOS header built by a script, or assembled
+ * by hand where noted. Two samples were packed by aPLib 1.1.1 itself. AP32 headers were
+ * built by a script. The valid samples also decompress with aPLib 1.1.1 and with Binary
+ * Refinery, except where those do not accept the sample's header.
  *
  * @author Leon Zandman [leon@wirwar.com]
  * @copyright Crown Copyright 2026
@@ -67,6 +68,25 @@ function testHex(name, input, expectedOutput) {
     return t;
 }
 
+/**
+ * Returns a test that Magic suggests the operation for hex input.
+ *
+ * @param {string} name
+ * @param {string} input - hex
+ * @returns {Object}
+ */
+function testMagic(name, input) {
+    return {
+        name: `aPLib Decompress: Magic, ${name}`,
+        input: input,
+        expectedMatch: /aPLib_Decompress\(false\)/,
+        recipeConfig: [
+            { op: "From Hex", args: ["None"] },
+            { op: "Magic", args: [3, false, false] }
+        ]
+    };
+}
+
 TestRegister.addTests([
 
     // ---- Streams packed by apultra from text written for these tests ----
@@ -127,6 +147,10 @@ TestRegister.addTests([
 
     // Sample 'literals' followed by 4 bytes that are not part of the stream
     test("trailing data", "610c504c696200deadbeef", "aPLib"),
+
+    // The 64-byte DOS header of a PE file (built by a script from its field values). The packed
+    // stream starts with 'M8Z', the pattern Magic uses for a raw packed PE file
+    testHex("pe header", "4d385a9038036602040971ff81b8c2910140c23da324b000", "4d5a90000300000004000000ffff0000b80000000000000040000000000000000000000000000000000000000000000000000000000000000000000040000000"),
 
     // ---- Streams assembled by hand ----
 
@@ -270,6 +294,14 @@ TestRegister.addTests([
     test("header short", "4150333218000000cf0000001b2459225c01000091f6d1", "aPLib: AP32 header is truncated (input length 23, header length 24)"),
 
     // As 'header-size-23', with the option to ignore the header checks: still an error
-    test("header size 23 ignored", "4150333217000000cf0000001b2459225c01000091f6d1b6" + PACKED_BY_APULTRA, "aPLib: AP32 header size 23 is invalid (minimum 24, input length 231)", true)
+    test("header size 23 ignored", "4150333217000000cf0000001b2459225c01000091f6d1b6" + PACKED_BY_APULTRA, "aPLib: AP32 header size 23 is invalid (minimum 24, input length 231)", true),
+
+    // ---- Magic ----
+
+    // Magic finds a stream with an AP32 header
+    testMagic("AP32 header", "4150333218000000d00000003c28fae35c01000091f6d1b6" + PACKED_BY_APLIB),
+
+    // Magic finds a raw stream of a packed PE file: sample 'pe header', which starts with 'M8Z'
+    testMagic("raw packed PE file", "4d385a9038036602040971ff81b8c2910140c23da324b000")
 
 ]);
