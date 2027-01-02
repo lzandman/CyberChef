@@ -6,7 +6,7 @@
 
 import Operation from "../Operation.mjs";
 import OperationError from "../errors/OperationError.mjs";
-import { parseKeyPem, parseCertPublicKey, keyToJwk } from "../lib/KeyConvert.mjs";
+import { parseKeyPem, parseCertPublicKey, keyToJwk, jwkThumbprint } from "../lib/KeyConvert.mjs";
 
 /**
  * PEM to JWK operation
@@ -25,7 +25,12 @@ class PEMToJWK extends Operation {
         this.infoURL = "https://datatracker.ietf.org/doc/html/rfc7517";
         this.inputType = "string";
         this.outputType = "string";
-        this.args = [];
+        this.args = [
+            {
+                name: "Set key ID (kid) to RFC 7638 thumbprint",
+                type: "boolean"
+            }
+        ];
         this.checks = [
             {
                 "pattern": "-----BEGIN ((RSA |EC )?(PRIVATE|PUBLIC) KEY|CERTIFICATE)-----",
@@ -40,6 +45,8 @@ class PEMToJWK extends Operation {
      * @returns {string}
      */
     run(input, args) {
+        const setKeyId = args[0] || false;
+
         let output = "";
         let match;
         const regex = /-----BEGIN ([A-Z][A-Z ]+[A-Z])-----/g;
@@ -71,8 +78,12 @@ class PEMToJWK extends Operation {
                 throw new OperationError("DSA keys are not supported for JWK");
             }
 
+            const jwk = keyToJwk(info);
+            if (setKeyId) {
+                jwk.kid = jwkThumbprint(jwk);
+            }
             if (output.length > 0) output += "\n";
-            output += JSON.stringify(keyToJwk(info));
+            output += JSON.stringify(jwk);
         }
         return output;
     }

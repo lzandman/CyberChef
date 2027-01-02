@@ -14,6 +14,8 @@ import * as rsaSchemas from "@peculiar/asn1-rsa";
 import { PrivateKeyInfo } from "@peculiar/asn1-pkcs8";
 import { AlgorithmIdentifier, SubjectPublicKeyInfo } from "@peculiar/asn1-x509";
 import { Sequence, Integer, fromBER } from "asn1js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { utf8ToBytes } from "@noble/hashes/utils.js";
 import OperationError from "../errors/OperationError.mjs";
 import { toBase64, fromBase64 } from "./Base64.mjs";
 import { derBytesToPem } from "./Asn1.mjs";
@@ -136,6 +138,30 @@ export function keyToJwk(info) {
         default:
             throw new OperationError(`Cannot build JWK for key type '${info.kty}'`);
     }
+}
+
+/**
+ * Calculate the RFC 7638 SHA-256 thumbprint of an RSA or EC JWK.
+ *
+ * Only the required public members are hashed, in lexicographic order, so a
+ * private key has the same thumbprint as its public key.
+ *
+ * @param {object} jwk
+ * @returns {string}
+ */
+export function jwkThumbprint(jwk) {
+    let members;
+    switch (jwk.kty) {
+        case "RSA":
+            members = { e: jwk.e, kty: jwk.kty, n: jwk.n };
+            break;
+        case "EC":
+            members = { crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y };
+            break;
+        default:
+            throw new OperationError(`Cannot calculate JWK thumbprint for key type '${jwk.kty}'`);
+    }
+    return b64url(sha256(utf8ToBytes(JSON.stringify(members))));
 }
 
 /**
