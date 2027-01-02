@@ -1,11 +1,15 @@
 "use strict";
 
+const { execSync } = require("node:child_process");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
 const webpack = require("webpack");
 const HtmlWebpackPlugin = require("html-webpack-plugin");
 const BundleAnalyzerPlugin = require("webpack-bundle-analyzer").BundleAnalyzerPlugin;
 const glob = require("glob");
-const path = require("path");
-const os = require("os");
 
 const nodeFlags = "--no-warnings --no-deprecation";
 
@@ -61,7 +65,7 @@ module.exports = function (grunt) {
 
     grunt.registerTask("findModules",
         "Finds all generated modules and updates the entry point list for Webpack",
-        function(arg1, arg2) {
+        function (arg1, arg2) {
             const moduleEntryPoints = listEntryModules();
 
             grunt.log.writeln(`Found ${Object.keys(moduleEntryPoints).length} modules.`);
@@ -71,6 +75,26 @@ module.exports = function (grunt) {
                     main: "./src/web/index.js"
                 }, moduleEntryPoints));
         });
+
+    grunt.registerTask("calcDownloadHash", "Compute download hash", function () {
+        const done = this.async();
+
+        const hash = crypto.createHash("sha256");
+
+        // Use online algorithm to calculate hash, prevents reading the entire 75+ MB zip file into memory
+        fs.createReadStream(`build/prod/${downloadZipFilename}`)
+            .on("data", (chunk) => hash.update(chunk))
+            .on("end", () => {
+                const digest = hash.digest("hex");
+                fs.writeFileSync("build/prod/sha256digest.txt", `${digest}\n`, { encoding: "utf8" });
+
+                const index = fs.readFileSync("build/prod/index.html", { encoding: "utf8" });
+                fs.writeFileSync("build/prod/index.html", index.replace(/DOWNLOAD_HASH_PLACEHOLDER/g, digest), { encoding: "utf8" });
+
+                done(true);
+            })
+            .on("error", (err) => done(false));
+    });
 
 
     // Load tasks provided by each plugin
@@ -90,6 +114,8 @@ module.exports = function (grunt) {
     const compileYear = grunt.template.today("UTC:yyyy"),
         compileTime = grunt.template.today("UTC:dd/mm/yyyy HH:MM:ss") + " UTC",
         pkg = grunt.file.readJSON("package.json"),
+        version = process.env.GITHUB_SHA || `v${pkg.version}`,
+        downloadZipFilename = `CyberChef_${version}.zip`,
         webpackConfig = require("./webpack.config.js"),
         BUILD_CONSTANTS = {
             COMPILE_YEAR: JSON.stringify(compileYear),
@@ -113,7 +139,7 @@ module.exports = function (grunt) {
                 output: {
                     path: path.join(__dirname, "build", "prod"),
                     filename: chunkData => {
-                        return chunkData.chunk.name === "main" ? "assets/[name].js": "[name].js";
+                        return chunkData.chunk.name === "main" ? "assets/[name].js" : "[name].js";
                     },
                     globalObject: "this"
                 },
@@ -130,7 +156,9 @@ module.exports = function (grunt) {
                         chunks: ["main"],
                         compileYear: compileYear,
                         compileTime: compileTime,
-                        version: pkg.version,
+                        version: version,
+                        latestReleaseVersion: pkg.version,
+                        downloadZipFilename: downloadZipFilename,
                         minify: {
                             removeComments: true,
                             collapseWhitespace: true,
@@ -141,7 +169,8 @@ module.exports = function (grunt) {
                     new BundleAnalyzerPlugin({
                         analyzerMode: "static",
                         reportFilename: "BundleAnalyzerReport.html",
-                        openAnalyzer: false
+                        openAnalyzer: false,
+                        excludeAssets: /.*Worker.js/
                     }),
                 ]
             };
@@ -163,21 +192,7 @@ module.exports = function (grunt) {
         return entryModules;
     }
 
-    grunt.registerTask("calcDownloadHash", "Computes the SHA256 of the standalone zip and stamps it into index.html", function () {
-        const crypto = require("crypto");
-        const fs = require("fs");
-        const zipPath = path.join("build", "prod", `CyberChef_v${pkg.version}.zip`);
-        const digestPath = path.join("build", "prod", "sha256digest.txt");
-        const indexPath = path.join("build", "prod", "index.html");
-        const hash = crypto.createHash("sha256").update(fs.readFileSync(zipPath)).digest("hex");
-        fs.writeFileSync(digestPath, hash);
-        const html = fs.readFileSync(indexPath, "utf8").replace("DOWNLOAD_HASH_PLACEHOLDER", hash);
-        fs.writeFileSync(indexPath, html);
-    });
-
     grunt.registerTask("repoSize", "Reports tracked file count and repo size", function () {
-        const { execSync } = require("child_process");
-        const fs = require("fs");
         const fileCount = execSync("git ls-files", { encoding: "utf8" }).trim().split("\n").length;
         let bytes = 0;
         const walk = (dir) => {
@@ -195,25 +210,21 @@ module.exports = function (grunt) {
     });
 
     grunt.registerTask("generateConfig", "Regenerates operation config files", function () {
-        const { execSync } = require("child_process");
-        const fs = require("fs");
         grunt.log.writeln("\n--- Regenerating config files. ---");
         fs.writeFileSync(path.join("src", "core", "config", "OperationConfig.json"), "[]\n");
+        execSync(`node ${nodeFlags} src/core/config/scripts/generateHTMLEntities.mjs`, { stdio: "inherit" });
         execSync(`node ${nodeFlags} src/core/config/scripts/generateOpsIndex.mjs`, { stdio: "inherit" });
         execSync(`node ${nodeFlags} src/core/config/scripts/generateConfig.mjs`, { stdio: "inherit" });
         grunt.log.writeln("--- Config scripts finished. ---\n");
     });
 
     grunt.registerTask("generateNodeIndex", "Regenerates the node index", function () {
-        const { execSync } = require("child_process");
         grunt.log.writeln("\n--- Regenerating node index ---");
         execSync(`node ${nodeFlags} src/node/config/scripts/generateNodeIndex.mjs`, { stdio: "inherit" });
         grunt.log.writeln("--- Node index generated. ---\n");
     });
 
     grunt.registerTask("setupNodeConsumers", "Sets up a temp dir for testing CJS/ESM consumers", function () {
-        const fs = require("fs");
-        const { execSync } = require("child_process");
         grunt.log.writeln("\n--- Testing node consumers ---");
         fs.mkdirSync(nodeConsumerTestPath, { recursive: true });
         fs.cpSync("tests/node/consumers", nodeConsumerTestPath, { recursive: true });
@@ -222,7 +233,7 @@ module.exports = function (grunt) {
     });
 
     grunt.registerTask("teardownNodeConsumers", "Removes the consumer test temp dir", function () {
-        require("fs").rmSync(nodeConsumerTestPath, { recursive: true, force: true });
+        fs.rmSync(nodeConsumerTestPath, { recursive: true, force: true });
         grunt.log.writeln("\n--- Node consumer tests complete ---");
     });
 
@@ -289,7 +300,7 @@ module.exports = function (grunt) {
                     "!build/prod/index.html",
                     "!build/prod/BundleAnalyzerReport.html",
                 ],
-                dest: `build/prod/CyberChef_v${pkg.version}.zip`
+                dest: `build/prod/${downloadZipFilename}`
             }
         },
         connect: {
@@ -394,10 +405,6 @@ module.exports = function (grunt) {
             },
             fixCryptoApiImports: {
                 command: `node ${nodeFlags} src/core/config/scripts/fixCryptoApiImports.mjs`,
-                stdout: false
-            },
-            fixSnackbarMarkup: {
-                command: `node ${nodeFlags} src/core/config/scripts/fixSnackBarMarkup.mjs`,
                 stdout: false
             },
         },
